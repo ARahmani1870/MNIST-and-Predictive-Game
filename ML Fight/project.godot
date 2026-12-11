@@ -25,6 +25,10 @@ BGMPlayer="*uid://pea5min4ayjp"
 GameState="*uid://bpix745df8dvg"
 ModelLoader="*uid://chpnysednyqv1"
 
+[dotnet]
+
+project/assembly_name="ML Fight"
+
 [editor_plugins]
 
 enabled=PackedStringArray("res://addons/health_bar_x/plugin.cfg")

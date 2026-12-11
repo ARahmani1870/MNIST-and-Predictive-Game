@@ -26,6 +26,7 @@ func _ready() -> void:
 	load_model_weights()
 
 func load_model_weights() -> void:
+	ModelLoader.reload_weights()
 	var data = ModelLoader.weights_data
 	
 	if data and data.has("weights") and data.has("biases"):

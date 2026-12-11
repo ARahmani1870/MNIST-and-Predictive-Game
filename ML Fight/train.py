@@ -6,7 +6,7 @@ if script_dir:
     os.chdir(script_dir)
 
 if not os.path.exists('combat_data.txt'):
-    print("Error: combat_data.txt not found. Run the game in Godot, press ESC, turn on 'Toggle ML Data', and play to record data first.")
+    print("Error: combat_data.txt not found. Launch the game, press ESC, turn on 'TOGGLE ML LOGGING', and play to record data first.")
     sys.exit(1)
 
 try:
@@ -21,11 +21,27 @@ except Exception:
 import pandas
 import json
 
-data = xp.array(pandas.read_csv('combat_data.txt').values)
+try:
+    df = pandas.read_csv('combat_data.txt')
+except Exception as e:
+    print(f"Error: Could not read combat_data.txt ({e}). Try resetting ML data and recording again.")
+    sys.exit(1)
+
+if df.empty or df.shape[1] != 11:
+    print("Error: combat_data.txt has invalid or missing columns. Reset ML data and record matches again.")
+    sys.exit(1)
+
+df = df.apply(pandas.to_numeric, errors='coerce').dropna()
+data = xp.array(df.values, dtype=float)
 alldp = data.shape[0]
 
 if alldp < 50:
-    print("Error: Not enough combat data to train. Play more matches with 'Toggle ML Data' enabled first.")
+    print("Error: Not enough combat data to train. Play more matches with 'TOGGLE ML LOGGING' enabled first.")
+    sys.exit(1)
+
+labels_check = data[:, -1]
+if not bool(xp.all((labels_check >= 0) & (labels_check <= 7) & (labels_check == xp.floor(labels_check)))):
+    print("Error: combat_data.txt contains invalid action labels. Reset ML data and record matches again.")
     sys.exit(1)
 
 xp.random.shuffle(data)
@@ -192,6 +208,10 @@ for i in range(epochs):
 else:
     print(f"Epochs trained: {epochs}")
 
+if not recordWs:
+    print("Error: Training failed to produce valid weights (check combat_data.txt for invalid values).")
+    sys.exit(1)
+
 Zs = [testPics,]
 As = [testPics,]
 
@@ -217,5 +237,8 @@ export_data = {
     "biases": [b.tolist() if hasattr(b, "tolist") else b for b in recordBs]
 }
 
-with open("model_weights.json", "w") as f:
+tmp_path = "model_weights.json.tmp"
+with open(tmp_path, "w") as f:
     json.dump(export_data, f)
+os.replace(tmp_path, "model_weights.json")
+print("Saved custom weights to model_weights.json. In the game pause menu, switch 'AI WEIGHTS' to 'CUSTOM' to use them.")

@@ -1,6 +1,7 @@
 /ML Fight/.godot/
 /ML Fight/export_presets.cfg
 /ML Fight/combat_data.txt
+/ML Fight/model_weights.json
 .venv/
 __pycache__/
 *.py[cod]

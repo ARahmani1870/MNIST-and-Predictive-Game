@@ -6,6 +6,7 @@ extends Node
 var file: FileAccess
 var frames_logged: int = 0
 var file_path: String = ""
+var write_failed: bool = false
 
 func _ready() -> void:
 	if OS.has_feature("editor"):
@@ -16,30 +17,57 @@ func _ready() -> void:
 	if GameState.logging_enabled:
 		open_file()
 
-func open_file() -> void:
+func open_file() -> bool:
+	if file != null:
+		return true
+
 	if FileAccess.file_exists(file_path):
 		file = FileAccess.open(file_path, FileAccess.READ_WRITE)
-		file.seek_end()
+		if file == null:
+			write_failed = true
+			push_warning("DataLogger: Failed to open %s for writing." % file_path)
+			return false
+		if file.get_length() == 0:
+			file.store_line("dist_x,dist_y,p_vel_y,p_moving_toward,p_combo,p_hp,e_hp,e_state,e_atk,e_def,p_action_label")
+		else:
+			file.seek_end()
 	else:
 		file = FileAccess.open(file_path, FileAccess.WRITE)
+		if file == null:
+			write_failed = true
+			push_warning("DataLogger: Failed to create %s." % file_path)
+			return false
 		file.store_line("dist_x,dist_y,p_vel_y,p_moving_toward,p_combo,p_hp,e_hp,e_state,e_atk,e_def,p_action_label")
 
-func reset_data() -> void:
+	write_failed = false
+	return true
+
+func close_file() -> void:
+	if file:
+		file.close()
+		file = null
+
+func reset_data() -> bool:
 	if file:
 		file.close()
 		file = null
 		
 	if FileAccess.file_exists(file_path):
-		DirAccess.remove_absolute(file_path)
+		if DirAccess.remove_absolute(file_path) != OK:
+			push_warning("DataLogger: Failed to remove %s." % file_path)
+			return false
 		
 	frames_logged = 0
+	write_failed = false
+	return true
 
 func _physics_process(_delta: float) -> void:
 	if not GameState.logging_enabled or not is_instance_valid(player) or not is_instance_valid(enemy):
 		return
 
 	if file == null:
-		open_file()
+		if write_failed or not open_file():
+			return
 
 	var dist_x: float = abs(player.global_position.x - enemy.global_position.x)
 	var dist_y: float = player.global_position.y - enemy.global_position.y

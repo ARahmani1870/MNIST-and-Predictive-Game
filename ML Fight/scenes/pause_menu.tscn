@@ -86,6 +86,11 @@ layout_mode = 2
 theme_override_fonts/font = ExtResource("2_kukqi")
 text = "RESET ML DATA"
 
+[node name="ToggleWeightsBtn" type="Button" parent="PanelContainer/VBoxContainer" unique_id=1948273615]
+layout_mode = 2
+theme_override_fonts/font = ExtResource("2_kukqi")
+text = "AI WEIGHTS: DEFAULT"
+
 [node name="QuitBtn" type="Button" parent="PanelContainer/VBoxContainer" unique_id=1282808590]
 layout_mode = 2
 theme_override_fonts/font = ExtResource("2_kukqi")
@@ -103,4 +108,5 @@ theme_override_fonts/font = ExtResource("3_5d2l8")
 [connection signal="pressed" from="PanelContainer/VBoxContainer/CreditsBtn" to="." method="_on_credits_pressed"]
 [connection signal="pressed" from="PanelContainer/VBoxContainer/ToggleLogBtn" to="." method="_on_toggle_log_pressed"]
 [connection signal="pressed" from="PanelContainer/VBoxContainer/ResetLogBtn" to="." method="_on_reset_log_pressed"]
+[connection signal="pressed" from="PanelContainer/VBoxContainer/ToggleWeightsBtn" to="." method="_on_toggle_weights_pressed"]
 [connection signal="pressed" from="PanelContainer/VBoxContainer/QuitBtn" to="." method="_on_quit_pressed"]
