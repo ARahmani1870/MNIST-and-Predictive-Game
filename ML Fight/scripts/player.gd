@@ -33,6 +33,7 @@ var is_hurt: bool = false
 @onready var animated_sprite_2d: AnimatedSprite2D = $AnimatedSprite2D
 @onready var animation_player: AnimationPlayer = $AnimationPlayer
 @onready var combat_pivot: Node2D = $Combat
+@onready var sword_hitbox_shape: CollisionShape2D = $"Combat/Sword Hitbox/CollisionShape2D"
 
 @onready var jump_sound: AudioStreamPlayer2D = get_node_or_null("JumpSound")
 @onready var hurt_sound: AudioStreamPlayer2D = get_node_or_null("HurtSound")
@@ -63,11 +64,14 @@ func _physics_process(delta: float) -> void:
 		velocity += get_gravity() * delta
 
 	var direction: float = controller.get_movement_direction()
+	var facing: float = direction
+	if facing == 0.0 and not is_attacking and controller.has_method("get_facing_direction"):
+		facing = controller.get_facing_direction()
 
-	if direction > 0:
+	if facing > 0:
 		animated_sprite_2d.flip_h = false
 		combat_pivot.scale.x = 1
-	elif direction < 0:
+	elif facing < 0:
 		animated_sprite_2d.flip_h = true
 		combat_pivot.scale.x = -1
 
@@ -143,6 +147,7 @@ func take_damage(amount: float, attacker: Node, is_jump_attack: bool, is_run_att
 func apply_stun(duration: float) -> void:
 	stun_timer = duration
 	is_attacking = false
+	_disable_sword_hitbox()
 	is_defending = false
 	combo_step = 0
 	advance_combo = false
@@ -154,6 +159,7 @@ func apply_stun(duration: float) -> void:
 func die() -> void:
 	is_dead = true
 	is_attacking = false
+	_disable_sword_hitbox()
 	is_defending = false
 	is_hurt = false
 	stun_timer = 0.0
@@ -191,6 +197,11 @@ func end_attack() -> void:
 	is_attacking = false
 	combo_step = 0
 	advance_combo = false
+	_disable_sword_hitbox()
+
+func _disable_sword_hitbox() -> void:
+	if sword_hitbox_shape:
+		sword_hitbox_shape.set_deferred("disabled", true)
 
 func idle_state(direction: float) -> void:
 	if not is_attacking and not is_defending and not is_hurt:

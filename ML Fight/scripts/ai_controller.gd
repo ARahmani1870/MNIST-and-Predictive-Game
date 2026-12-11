@@ -1,13 +1,14 @@
 extends Node
 
 @export var target: Node2D
-@export var attack_range: float = 25.0
+@export var attack_range: float = 36.0
 
 var weights: Array = []
 var biases: Array = []
 var is_model_loaded: bool = false
 
 var direction: float = 0.0
+var facing_direction: float = -1.0
 var jump_pressed: bool = false
 var run_pressed: bool = false
 var light_pressed: bool = false
@@ -17,8 +18,13 @@ var defend_pressed: bool = false
 var attack_cooldown: float = 0.0
 var react_timer: float = 0.0
 var predicted_action: int = 0
+var pending_jump_attack: bool = false
+var was_attacking: bool = false
+var attack_dir: float = 0.0
+var attack_run: bool = false
 
 const ATK_BUFFER: int = 10
+const REACT_INTERVAL: float = 0.05
 
 func _ready() -> void:
 	# Wait for safety
@@ -44,20 +50,72 @@ func _physics_process(delta: float) -> void:
 	
 	if not is_model_loaded or not target or not is_instance_valid(target):
 		return
-		
-	var x_difference = target.global_position.x - owner.global_position.x
-	var dir_to_target = sign(x_difference) if abs(x_difference) > 10 else 0.0
-	
-	if attack_cooldown > 0:
+	if owner.is_dead or target.is_dead:
+		pending_jump_attack = false
+		was_attacking = false
+		return
+
+	var x_difference: float = target.global_position.x - owner.global_position.x
+	var horizontal_distance: float = abs(x_difference)
+	var raw_dir: float = sign(x_difference) if horizontal_distance > 1.0 else facing_direction
+	if raw_dir != 0.0:
+		facing_direction = raw_dir
+
+	if owner.stun_timer > 0.0:
+		pending_jump_attack = false
+		was_attacking = false
+		attack_dir = 0.0
+		attack_run = false
+		return
+
+	# Commit to active swings; keep steering while target is ahead
+	if owner.is_attacking:
+		was_attacking = true
+		if attack_dir != 0.0 and (x_difference * attack_dir) > 8.0:
+			direction = attack_dir
+			run_pressed = attack_run
+		return
+	elif was_attacking:
+		was_attacking = false
+		attack_dir = 0.0
+		attack_run = false
+		attack_cooldown = randf_range(0.15, 0.35)
+
+	if attack_cooldown > 0.0:
 		attack_cooldown -= delta
-	
+
+	var vertical_in_reach: bool = abs(target.global_position.y - owner.global_position.y) < 35.0
+
+	# Complete queued anti-block jump attack while airborne
+	if pending_jump_attack:
+		if not owner.is_on_floor():
+			direction = raw_dir if horizontal_distance > 12.0 else 0.0
+			if owner.velocity.y >= -40.0 and horizontal_distance <= attack_range + 4.0:
+				try_attack(true, false, true, raw_dir, false)
+				pending_jump_attack = false
+			return
+		pending_jump_attack = false
+
+	# Guaranteed riposte while target is stunned
+	if target.stun_timer >= 0.26:
+		if horizontal_distance > attack_range:
+			direction = raw_dir
+			run_pressed = true
+		elif vertical_in_reach:
+			direction = 0.0
+			var riposte_dir: float = raw_dir if horizontal_distance > 18.0 else 0.0
+			if target.stun_timer >= 0.45:
+				try_attack(false, true, true, riposte_dir, false)
+			else:
+				try_attack(true, false, true, riposte_dir, false)
+		return
+
 	react_timer -= delta
 	if react_timer <= 0:
-		react_timer = 0.1 
-		predicted_action = predict_player_action(dir_to_target)
+		react_timer = REACT_INTERVAL
+		predicted_action = predict_player_action(raw_dir)
 
-	var horizontal_distance = abs(x_difference)
-	execute_counter_strategy(predicted_action, dir_to_target, horizontal_distance)
+	execute_counter_strategy(predicted_action, raw_dir, horizontal_distance, vertical_in_reach)
 
 func predict_player_action(dir_to_target: float) -> int:
 	var dist_x: float = abs(x_difference_calc())
@@ -93,62 +151,98 @@ func predict_player_action(dir_to_target: float) -> int:
 			
 	return best_index
 
-func execute_counter_strategy(prediction: int, dir_to_target: float, distance: float) -> void:
+func execute_counter_strategy(prediction: int, dir_to_target: float, distance: float, vertical_in_reach: bool) -> void:
 	if owner.is_on_wall() and owner.is_on_floor():
 		jump_pressed = true
 
+	var target_airborne: bool = target.has_method("is_state_jump") and target.is_state_jump()
+	var p_input_dir: float = target.controller.get_movement_direction() if target.get("controller") else 0.0
+	var p_moving_toward: float = p_input_dir * -dir_to_target
+
+	# Lead target position for 0.24s attack startup against running players
+	var vel_toward: float = target.velocity.x * -dir_to_target
+	var lead_offset: float = (target.global_position.x + target.velocity.x * 0.24) - owner.global_position.x
+	var lead_distance: float = abs(lead_offset)
+
 	match prediction:
-		1: # prediction - incoming light attack
-			if distance < attack_range + 20:
+		1, 2: # incoming light or heavy attack
+			if target_airborne:
+				# Never ground-block a jump attack
+				direction = -dir_to_target
+				run_pressed = (distance < attack_range + 24.0)
+			elif distance < attack_range + 20.0 or (vel_toward > 150.0 and lead_distance < attack_range + 16.0):
 				defend_pressed = true
 				direction = 0.0
 			else:
 				direction = -dir_to_target
-				
-		2: # prediction - incoming heavy attack
-			direction = dir_to_target
-			if distance <= attack_range:
-				direction = 0.0
-				try_attack(true)
-				
-		3: # prediction - player will block
-			direction = dir_to_target
-			if owner.is_on_floor() and distance < 100:
+
+		3: # player will block
+			if owner.is_on_floor() and distance < 95.0:
+				direction = dir_to_target
 				jump_pressed = true
-			if distance <= attack_range + 10:
-				direction = 0.0
-				try_attack(false)
-				
-		4: # prediction - player will jump
-			if distance < 80:
+				pending_jump_attack = true
+			elif not owner.is_on_floor():
+				direction = dir_to_target if distance > 12.0 else 0.0
+				if owner.velocity.y >= -40.0 and distance <= attack_range + 4.0:
+					try_attack(true, false, false, dir_to_target, false)
+			else:
+				direction = dir_to_target
+				run_pressed = true
+
+		4: # player will jump
+			if distance < 75.0:
 				direction = -dir_to_target
 				run_pressed = true
 			else:
 				direction = dir_to_target
-				
-		5, 7: # prediction - player is active
+
+		5, 7: # player running toward or walking
+			if vel_toward > 150.0:
+				if distance <= 92.0 and lead_distance <= attack_range and (lead_offset * dir_to_target) >= -10.0 and vertical_in_reach:
+					direction = 0.0
+					try_attack(false, true)
+				elif distance < 40.0:
+					# Too close for startup before runner crosses behind; reset spacing
+					direction = -dir_to_target
+					run_pressed = true
+				else:
+					direction = dir_to_target
+					run_pressed = (distance > 80.0)
+			elif p_moving_toward > 0.0:
+				direction = dir_to_target
+				if distance <= attack_range + 12.0 and vertical_in_reach:
+					direction = 0.0
+					try_attack(false, true)
+			else:
+				direction = dir_to_target
+				run_pressed = (p_moving_toward < 0.0 or distance > attack_range)
+				if distance <= attack_range and vertical_in_reach:
+					try_attack(true, false, false, dir_to_target, run_pressed)
+
+		6: # player running away
 			direction = dir_to_target
-			if distance <= attack_range + 34:
-				direction = 0.0
-				try_attack(false, true)
-				
-		6, 0: # prediction - player is passive
+			run_pressed = true
+			if distance <= attack_range and vertical_in_reach:
+				try_attack(true, false, false, dir_to_target, true)
+
+		0: # player passive
 			direction = dir_to_target
-			run_pressed = (distance > 100)
-			if distance <= attack_range:
+			run_pressed = (distance > 85.0)
+			if distance <= attack_range and vertical_in_reach:
 				direction = 0.0
 				try_attack()
 
-func try_attack(force_light: bool = false, force_heavy: bool = false) -> void:
+func try_attack(force_light: bool = false, force_heavy: bool = false, bypass_cooldown: bool = false, move_dir: float = 0.0, keep_running: bool = false) -> void:
 	if jump_pressed:
 		return
 		
 	if owner.has_method("is_state_jump") and owner.is_state_jump():
-		if owner.velocity.y < -50.0: # Still moving up too fast
+		if owner.velocity.y < -40.0:
 			return
 		
-	if attack_cooldown <= 0:
-		attack_cooldown = randf_range(0.2, 0.5) # randomness to make game fairer for player
+	if bypass_cooldown or attack_cooldown <= 0.0:
+		attack_dir = move_dir
+		attack_run = keep_running
 		if force_light:
 			light_pressed = true
 		elif force_heavy:
@@ -180,6 +274,9 @@ func relu_layer(arr: Array) -> Array:
 
 func get_movement_direction() -> float:
 	return direction
+
+func get_facing_direction() -> float:
+	return facing_direction
 
 func wants_jump() -> bool:
 	return jump_pressed
